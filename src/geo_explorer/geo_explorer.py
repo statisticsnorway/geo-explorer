@@ -181,6 +181,7 @@ def read_file(
     i: int,
     path: str,
     file_system: AbstractFileSystem,
+    partitioning_schemas: dict[str, pyarrow.Schema],
     mask: Geometry | None = None,
     **kwargs,
 ) -> tuple[pl.LazyFrame, dict[str, pl.DataType]]:
@@ -202,7 +203,7 @@ def read_file(
             pass
 
         return ds, {}
-
+    
     if not path.endswith(".parquet") and FILE_SPLITTER_TXT not in path:
         try:
             df = gpd.read_file(path, filesystem=file_system, **kwargs)
@@ -212,6 +213,11 @@ def read_file(
             df = pd_read_func(path, filesystem=file_system, **kwargs)
             df, dtypes = _pandas_to_polars(df, path)
         return df.lazy(), dtypes
+
+    for partition_root, partitioning_schema in partitioning_schemas.items():
+        if partition_root in path:
+            kwargs["partitioning"] = partitioning_schema
+
     if FILE_SPLITTER_TXT not in path:
         try:
             # metadata = _get_geo_metadata(path, file_system)
@@ -741,7 +747,7 @@ def _read_files(explorer, paths: list[str], mask=None, **kwargs) -> None:
     with joblib.Parallel(len(paths), backend=backend) as parallel:
         more_data = parallel(
             joblib.delayed(explorer.__class__.read_func)(
-                i=i, path=path, file_system=file_system, **kwargs
+                i=i, path=path, file_system=file_system, partitioning_schemas=explorer._partitioning_schemas, **kwargs
             )
             for i, path in enumerate(paths)
         )
@@ -1428,7 +1434,7 @@ class GeoExplorer:
         self._loaded_data_sizes: dict[str, int] = {}
         self._concatted_data: pl.DataFrame | None = None
         self._selected_features = {}
-
+        self._partitioning_schemas = {}
         self._current_table_view = None
         self.max_read_size_per_callback = max_read_size_per_callback
         self._force_categorical = False
@@ -4730,6 +4736,14 @@ class GeoExplorer:
             # reload file system to avoid cached reading of files that don't exist any more
             self.file_system = self.file_system.__class__()
             return self._append_to_bbox_series(paths, recurse=False)
+
+        for path in paths:
+            these_child_paths = [x for x in child_paths if path in x and path != x]
+            if not these_child_paths:
+                continue
+            partitioning, _ = sg.io.dapla_functions._get_partitioning(path, these_child_paths)
+            self._partitioning_schemas[path] = partitioning# .schema
+
         self._bbox_series = GeoSeries(
             pd.concat(
                 [
