@@ -4722,6 +4722,7 @@ class GeoExplorer:
             child_paths = {
                 path: size for path, size in child_paths.items() if path not in bboxes
             }
+
             self._loaded_data_sizes |= child_paths
             paths_with_meta, paths_without_meta = (
                 self._get_paths_with_and_without_metadata(list(child_paths))
@@ -4730,6 +4731,7 @@ class GeoExplorer:
                 paths_with_meta[: self._max_bboxes_to_read],
                 file_system=self.file_system,
             )
+
         except Exception as e:
             if not recurse:
                 raise e
@@ -4788,21 +4790,13 @@ class GeoExplorer:
             if size < self.max_read_size_per_callback:
                 out_paths[child_path] = size
                 continue
-            with self.file_system.open(path, "rb") as file:
+            with self.file_system.open(child_path, "rb") as file:
                 nrow = pq.read_metadata(file).num_rows
             n = 30
             rows_to_read = nrow // n
             for i in range(n):
-                new_path = path + f"{FILE_SPLITTER_TXT}{rows_to_read}-{i}"
+                new_path = child_path + f"{FILE_SPLITTER_TXT}{rows_to_read}-{i}"
                 out_paths[new_path] = size / n
-                more_bounds.append(
-                    GeoSeries({new_path: self._bbox_series.loc[path]}, crs=4326)
-                )
-            new_path = path + f"{FILE_SPLITTER_TXT}{rows_to_read}-{n}"
-            out_paths[new_path] = size / n
-            more_bounds.append(
-                GeoSeries({new_path: self._bbox_series.loc[path]}, crs=4326)
-            )
 
         self._bbox_series = pd.concat([self._bbox_series] + more_bounds)
 
